@@ -38,7 +38,9 @@ sjef::status sjef::Project::status_from_output() const {
             return sjef::status::failed;
         sjef::pugi_xml_document outxml;
         outxml.load_string(xml().c_str());
-        if (!outxml.select_nodes("//error").empty())
+        // Molpro reports a warning as <error type="Warning" .../>; only a real error (any other type,
+        // or none) means that the job has failed.
+        if (!outxml.select_nodes("//error[translate(@type, 'WARNING', 'warning') != 'warning']").empty())
             return sjef::status::failed;
     }
     return status();

@@ -221,3 +221,33 @@ TEST_F(test_sjef_molpro, reopen_after_killed_job_without_output) {
   EXPECT_EQ(reopened.status(), sjef::status::failed);
   EXPECT_TRUE(reopened.run_needed());
 }
+
+// A warning in the output (<error type="Warning" .../>) is not a failure of the job; an error is
+TEST_F(test_sjef_molpro, warning_is_not_failure) {
+  auto status_with_output = [&](const std::string& name, const std::string& error_nodes) {
+    const auto path = testfile(name);
+    {
+      sjef::Project p(path);
+      { std::ofstream(p.filename("inp")) << "geometry={He};hf"; }
+      // simulate a job that has finished: recorded as running, its process gone, its output written
+      p.property_set("_status", std::to_string(static_cast<int>(sjef::status::running)));
+      p.property_set("jobnumber", "999999");
+      std::ofstream(p.filename("xml", "", 0))
+          << "<?xml version=\"1.0\"?>\n<molpro xmlns=\"http://www.molpro.net/schema/molpro-output\"><job>" << error_nodes
+          << "</job></molpro>\n";
+    }
+    return sjef::Project(path).status();
+  };
+  EXPECT_EQ(status_with_output("NoError.molpro", ""), sjef::status::completed);
+  EXPECT_EQ(status_with_output("Warning.molpro",
+                               R"(<error type="Warning" location="rhf_pro" message="There are occupied orbitals with positive energy"/>)"),
+            sjef::status::completed);
+  EXPECT_EQ(status_with_output("WarningLowerCase.molpro", R"(<error type="warning" message="x"/>)"),
+            sjef::status::completed);
+  EXPECT_EQ(status_with_output("Error.molpro", R"(<error type="Error" location="check_input" message="Input errors!"/>)"),
+            sjef::status::failed);
+  EXPECT_EQ(status_with_output("ErrorAfterWarning.molpro",
+                               R"(<error type="Warning" message="w"/><error type="Error" message="e"/>)"),
+            sjef::status::failed);
+  EXPECT_EQ(status_with_output("UntypedError.molpro", "<error/>"), sjef::status::failed);
+}

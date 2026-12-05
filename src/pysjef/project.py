@@ -344,15 +344,15 @@ class Project(Node):
         variable.
         Should by called from an interactive session
         """
-        view_file(self.input_file_path.absolute().as_posix())
+        view_file(Path(self.input_file_path).absolute().as_posix())
 
     def view_output(self):
         """
-        Opens the input file in editor as specified by '$EDITOR' environment
+        Opens the output file in editor as specified by '$EDITOR' environment
         variable.
         Should by called from an interactive session
         """
-        view_file(self.output_file_path.absolute().as_posix())
+        view_file(Path(self.output_file_path).absolute().as_posix())
 
     def property_set(self, properties):
         """

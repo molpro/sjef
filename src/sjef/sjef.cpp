@@ -212,7 +212,14 @@ Project::Project(const std::filesystem::path& filename, bool construct, const st
       auto initial_status = static_cast<sjef::status>(std::stoi("0" + property_get("_status")));
       //      std::cout << "initial_status " << initial_status << std::endl;
       if (initial_status == running or initial_status == waiting) {
-        auto new_status = util::Job(*this).get_status();
+        auto new_status = running;
+        try {
+          new_status = util::Job(*this).get_status();
+        } catch (const std::exception&) {
+          // The backend cannot be reached (eg a remote that is only accessible through a VPN that is
+          // not connected). That says nothing about the job, so keep the recorded status, which a later
+          // poll corrects once the backend is reachable again, and still open the project.
+        }
         if (new_status == unknown) {
           //          std::cout << "setting status from " << initial_status << " to completed" << std::endl;
           property_set("_status", std::to_string(static_cast<int>(completed)));

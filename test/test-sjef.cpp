@@ -970,6 +970,33 @@ TEST_F(test_sjef, bad_remote) {
 #endif
 }
 
+// A project whose job was submitted to a remote that cannot be reached (eg one that is only accessible through
+// a VPN that is not connected) must still open, with the recorded status unchanged.
+TEST_F(test_sjef, reopen_with_unreachable_backend) {
+#ifndef WIN32
+  auto suffix = this->suffix();
+  ASSERT_TRUE(fs::is_directory(sjef::expand_path((m_dot_sjef / suffix).string())));
+  const auto cache = testfile(fs::current_path() / "test-remote-cache");
+  if (not fs::create_directories(cache))
+    throw std::runtime_error("cannot create " + cache.string());
+  std::ofstream(sjef::expand_path((m_dot_sjef / suffix).string() + "/backends.xml"))
+      << "<?xml version=\"1.0\"?>\n<backends>\n <backend name=\"local\" run_command=\"true\"/>"
+      << "<backend name=\"test-remote\" run_command=\"true\" host=\"non-existent-place\" cache=\"" << cache.string()
+      << "\"/>\n</backends>";
+  const auto name = testfile(std::string{"unreachable."} + suffix);
+  {
+    sjef::Project p(name);
+    p.property_set("backend", "test-remote");
+    p.property_set("jobnumber", "12345");
+    p.property_set("_status", std::to_string(static_cast<int>(sjef::waiting)));
+  }
+  std::unique_ptr<sjef::Project> reopened;
+  EXPECT_NO_THROW(reopened = std::make_unique<sjef::Project>(name));
+  ASSERT_TRUE(reopened);
+  EXPECT_EQ(reopened->status(), sjef::waiting) << "Found status: " << reopened->status_message();
+#endif
+}
+
 // Exercises a backend that submits to, and polls the status of, an external batch scheduler -- the shape
 // of a real cluster backend (Slurm's sbatch/squeue, or a local queueing tool like task-spool's ts) as
 // opposed to the library's built-in default of directly launching and then tracking a package executable

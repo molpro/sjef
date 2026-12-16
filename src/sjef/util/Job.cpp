@@ -110,7 +110,10 @@ HostConnectionThrottle& rsync_throttle_for_host(const std::string& host) {
 ///> @private
 const bool Job::localhost() const { return (m_backend.host.empty() || m_backend.host == "localhost"); }
 sjef::util::Job::Job(const sjef::Project& project)
-    : m_project(project), m_backend(m_project.backends().at(m_project.property_get("backend"))),
+    : Job(project, project.backends().at(project.property_get("backend"))) {}
+
+sjef::util::Job::Job(const sjef::Project& project, sjef::Backend backend)
+    : m_project(project), m_backend(std::move(backend)),
       m_remote_cache_directory(m_backend.cache + "/" +
                                std::to_string(std::hash<std::string>{}(m_project.filename("", "", 0).string()))),
       m_backend_command_server(new Shell(m_backend.host)),

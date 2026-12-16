@@ -34,6 +34,12 @@ public:
    * @param new_job If true, and a remote backend, initialise remote run directory
    */
   Job(const Project& project);
+  /*!
+   * @brief Initiate job server using the given backend rather than looking it up in the project
+   * @param backend A copy is kept. Taking it before starting a thread that constructs the Job means that
+   * the Job does not read the project's table of backends, which the project may reload at any time.
+   */
+  Job(const Project& project, sjef::Backend backend);
   Job() = delete;
   Job(const Job&) = delete;
   Job(Job&&) = delete;
@@ -53,7 +59,7 @@ public:
 
 protected:
   const Project& m_project;
-  const sjef::Backend& m_backend;
+  const sjef::Backend m_backend; ///< A copy: the project reloads its own table of backends, which would leave a reference dangling
   const std::string
       m_remote_cache_directory; //!< The path on the remote backend that will be synchronized with run directory
   mutable bool m_remote_cache_directory_verified = false;

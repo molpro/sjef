@@ -1036,6 +1036,27 @@ TEST_F(test_sjef, open_does_not_wait_for_slow_backend) {
 #endif
 }
 
+// The status of a job found at open is checked in the background, while the caller may already be reloading the
+// project's backends (iMolpro does so straight after opening a project): a job that is still running must not
+// be taken for one that has gone.
+TEST_F(test_sjef, open_survives_backend_refresh) {
+#ifndef WIN32
+  const auto name = testfile(std::string{"refresh."} + suffix());
+  {
+    sjef::Project p(name);
+    p.property_set("jobnumber", std::to_string(::getpid())); // a process that is certainly alive
+    p.property_set("_status", std::to_string(static_cast<int>(sjef::running)));
+  }
+  for (int repeat = 0; repeat < 20; ++repeat) {
+    sjef::Project reopened(name);
+    for (int i = 0; i < 100; ++i)
+      reopened.refresh_backends();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    ASSERT_EQ(reopened.status(), sjef::running) << "Found status: " << reopened.status_message();
+  }
+#endif
+}
+
 // A job that has gone since the project was closed is found out in the background after it is opened.
 TEST_F(test_sjef, open_finds_job_that_has_gone) {
 #ifndef WIN32

@@ -68,7 +68,7 @@ private:
   /// is declared last so that it is destroyed first, before anything it uses.
   mutable std::future<void> m_initial_status_check;
   /// Update the recorded status of a job that was running or waiting when the project was opened.
-  void check_initial_job_status();
+  void check_initial_job_status(sjef::Backend backend);
   /// Wait for the check of the initial job status, if one is in progress. Anything that acts on the job
   /// or moves the project calls this first.
   void await_initial_job_status() const;

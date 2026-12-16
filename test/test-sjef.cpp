@@ -997,6 +997,61 @@ TEST_F(test_sjef, reopen_with_unreachable_backend) {
 #endif
 }
 
+// Opening a project whose job's backend is slow to answer (a remote that needs a VPN that is not connected makes
+// ssh wait for its timeout) must not wait for it: the recorded status is shown meanwhile.
+TEST_F(test_sjef, open_does_not_wait_for_slow_backend) {
+#ifndef WIN32
+  auto suffix = this->suffix();
+  ASSERT_TRUE(fs::is_directory(sjef::expand_path((m_dot_sjef / suffix).string())));
+  const auto cache = testfile(fs::current_path() / "test-remote-cache");
+  if (not fs::create_directories(cache))
+    throw std::runtime_error("cannot create " + cache.string());
+  std::ofstream(sjef::expand_path((m_dot_sjef / suffix).string() + "/backends.xml"))
+      << "<?xml version=\"1.0\"?>\n<backends>\n <backend name=\"local\" run_command=\"true\"/>"
+      << "<backend name=\"test-remote\" run_command=\"true\" host=\"slow-place\" cache=\"" << cache.string()
+      << "\"/>\n</backends>";
+  // an ssh that takes 4 s to fail, as a connection to an unreachable host does
+  const auto bin = testfile("slow-ssh-bin");
+  fs::create_directories(bin);
+  std::ofstream(bin / "ssh") << "#!/bin/sh\nsleep 4\nexit 255\n";
+  fs::permissions(bin / "ssh", fs::perms::owner_all);
+  const std::string old_path = std::getenv("PATH");
+  const auto name = testfile(std::string{"slow."} + suffix);
+  {
+    sjef::Project p(name);
+    p.property_set("backend", "test-remote");
+    p.property_set("jobnumber", "12345");
+    p.property_set("_status", std::to_string(static_cast<int>(sjef::waiting)));
+  }
+  setenv("PATH", (bin.string() + ":" + old_path).c_str(), 1);
+  const auto start = std::chrono::steady_clock::now();
+  std::unique_ptr<sjef::Project> reopened;
+  EXPECT_NO_THROW(reopened = std::make_unique<sjef::Project>(name));
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  EXPECT_LT(elapsed, std::chrono::seconds(2));
+  ASSERT_TRUE(reopened);
+  EXPECT_EQ(reopened->status(), sjef::waiting) << "Found status: " << reopened->status_message();
+  reopened.reset(); // waits for the background check
+  setenv("PATH", old_path.c_str(), 1);
+#endif
+}
+
+// A job that has gone since the project was closed is found out in the background after it is opened.
+TEST_F(test_sjef, open_finds_job_that_has_gone) {
+#ifndef WIN32
+  const auto name = testfile(std::string{"gone."} + suffix());
+  {
+    sjef::Project p(name);
+    p.property_set("jobnumber", "99999999");
+    p.property_set("_status", std::to_string(static_cast<int>(sjef::running)));
+  }
+  sjef::Project reopened(name);
+  for (int i = 0; i < 100 && reopened.status() == sjef::running; ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  EXPECT_NE(reopened.status(), sjef::running) << "Found status: " << reopened.status_message();
+#endif
+}
+
 // Exercises a backend that submits to, and polls the status of, an external batch scheduler -- the shape
 // of a real cluster backend (Slurm's sbatch/squeue, or a local queueing tool like task-spool's ts) as
 // opposed to the library's built-in default of directly launching and then tracking a package executable

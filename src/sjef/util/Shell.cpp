@@ -516,15 +516,23 @@ void Shell::capture_out() const {
   // std::cout << "capture_out" << m_last_out << std::endl;
   m_last_out.clear();
   try {
+    bool terminated = false;
     read_lines_with_deadline(
         m_out,
         [&](const std::string& line) {
-          if (line == terminator)
+          if (line == terminator) {
+            terminated = true;
             return true;
+          }
           m_last_out += line + '\n';
           return false;
         },
         "command output" + (localhost() ? std::string{} : " from " + m_host), command_idle_timeout);
+    // The terminator is echoed after every command, so the output ending without it means that the process
+    // died while the command was running (eg the connection to a remote was lost). Returning what was received
+    // would give a caller an empty output that it cannot tell from the command having nothing to say.
+    if (!terminated)
+      throw Shell::runtime_error("the process ended before the command finished");
   } catch (const std::exception& e) {
     throw Shell::runtime_error((std::string{"Shell() has failed whilst capturing the output.\nExit code: "} +
                                 std::to_string(m_process.exit_code()) + "\n\nstdout:\n" + m_last_out +

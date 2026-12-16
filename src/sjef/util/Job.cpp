@@ -476,6 +476,12 @@ void Job::poll_job(int verbosity) {
         // The backend could not be asked (eg the VPN to a remote has dropped), which says nothing about the job:
         // keep what is recorded rather than conclude that the job has gone.
         status = m_project.status();
+        // The session to the backend is no use once it has failed, so start a new one: when the backend can be
+        // reached again, the next cycle then finds the job and carries on.
+        try {
+          m_backend_command_server.reset(new Shell(m_backend.host));
+        } catch (const std::exception&) {
+        }
       } else if (status == unknown) {
         if (m_initial_status == killed) {
           status = killed;

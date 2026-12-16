@@ -216,29 +216,39 @@ Project::Project(const std::filesystem::path& filename, bool construct, const st
       // The backend is copied here, before the thread starts: iMolpro, for one, reloads the project's
       // backends straight after opening it, which would otherwise leave the job reading freed memory.
       m_initial_status_check = std::async(std::launch::async, [this, backend = m_backends.at(property_get("backend"))]() {
-        check_initial_job_status(backend);
+        monitor_job_found_at_open(backend);
       });
   }
 }
 
-void Project::check_initial_job_status(sjef::Backend backend) {
-  try {
-    const auto new_status = util::Job(*this, std::move(backend)).get_status();
-    if (new_status == unknown) {
-      property_set("_status", std::to_string(static_cast<int>(completed)));
-      // The job has gone, but that does not mean it finished: if it left no output (eg it was
-      // killed), this downgrades the status to failed so that it is run again.
-      if (const auto checked = status_from_output(); checked != completed)
-        property_set("_status", std::to_string(static_cast<int>(checked)));
+void Project::monitor_job_found_at_open(sjef::Backend backend) {
+  using namespace std::chrono_literals;
+  auto retry_interval = 30s;
+  if (const auto* env = std::getenv("SJEF_BACKEND_RETRY_SECONDS"))
+    retry_interval = std::chrono::seconds(std::max(1, std::atoi(env)));
+  std::unique_lock lock(m_initial_check_mutex);
+  while (!m_initial_check_cancelled) {
+    lock.unlock();
+    try {
+      // The Job polls the job's status, fetches its results and publishes its final status, exactly as for a
+      // job started in this session. Creating it needs a session on the backend.
+      m_job = std::make_unique<util::Job>(*this, backend);
+      return;
+    } catch (const std::exception&) {
+      // The backend cannot be reached (eg a remote that is only accessible through a VPN that is not
+      // connected). That says nothing about the job, so keep the recorded status and try again later.
     }
-  } catch (const std::exception&) {
-    // The backend cannot be reached (eg a remote that is only accessible through a VPN that is not
-    // connected). That says nothing about the job, so keep the recorded status, which a later poll
-    // corrects once the backend is reachable again.
+    lock.lock();
+    m_initial_check_cv.wait_for(lock, retry_interval, [this] { return m_initial_check_cancelled; });
   }
 }
 
 void Project::await_initial_job_status() const {
+  {
+    std::lock_guard lock(m_initial_check_mutex);
+    m_initial_check_cancelled = true;
+  }
+  m_initial_check_cv.notify_all();
   if (m_initial_status_check.valid())
     m_initial_status_check.wait();
 }

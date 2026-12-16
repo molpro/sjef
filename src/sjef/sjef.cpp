@@ -207,33 +207,40 @@ Project::Project(const std::filesystem::path& filename, bool construct, const st
     if (m_backends.count(be) == 0)
       be = sjef::Backend::default_name;
     change_backend(be, true);
-    // we may be loading an old project with an active job when it was last closed, so need to poll its status
-    {
-      auto initial_status = static_cast<sjef::status>(std::stoi("0" + property_get("_status")));
-      //      std::cout << "initial_status " << initial_status << std::endl;
-      if (initial_status == running or initial_status == waiting) {
-        auto new_status = running;
-        try {
-          new_status = util::Job(*this).get_status();
-        } catch (const std::exception&) {
-          // The backend cannot be reached (eg a remote that is only accessible through a VPN that is
-          // not connected). That says nothing about the job, so keep the recorded status, which a later
-          // poll corrects once the backend is reachable again, and still open the project.
-        }
-        if (new_status == unknown) {
-          //          std::cout << "setting status from " << initial_status << " to completed" << std::endl;
-          property_set("_status", std::to_string(static_cast<int>(completed)));
-          // The job has gone, but that does not mean it finished: if it left no output (eg it was
-          // killed), this downgrades the status to failed so that it is run again.
-          if (const auto checked = status_from_output(); checked != completed)
-            property_set("_status", std::to_string(static_cast<int>(checked)));
-        }
-      }
-    }
+    // we may be loading an old project with an active job when it was last closed, so need to poll its status.
+    // That needs a session on the backend, which for a remote can take a long time to fail when it cannot be
+    // reached (eg it needs a VPN that is not connected), so it is done in the background: opening the project
+    // does not wait for it, and shows the recorded status until it completes.
+    if (const auto initial_status = static_cast<sjef::status>(std::stoi("0" + property_get("_status")));
+        initial_status == running or initial_status == waiting)
+      m_initial_status_check = std::async(std::launch::async, [this]() { check_initial_job_status(); });
   }
 }
 
+void Project::check_initial_job_status() {
+  try {
+    const auto new_status = util::Job(*this).get_status();
+    if (new_status == unknown) {
+      property_set("_status", std::to_string(static_cast<int>(completed)));
+      // The job has gone, but that does not mean it finished: if it left no output (eg it was
+      // killed), this downgrades the status to failed so that it is run again.
+      if (const auto checked = status_from_output(); checked != completed)
+        property_set("_status", std::to_string(static_cast<int>(checked)));
+    }
+  } catch (const std::exception&) {
+    // The backend cannot be reached (eg a remote that is only accessible through a VPN that is not
+    // connected). That says nothing about the job, so keep the recorded status, which a later poll
+    // corrects once the backend is reachable again.
+  }
+}
+
+void Project::await_initial_job_status() const {
+  if (m_initial_status_check.valid())
+    m_initial_status_check.wait();
+}
+
 Project::~Project() {
+  await_initial_job_status();
   // make_locker() caches one Locker per unique project path in a process-global map, keyed for
   // the whole process lifetime, so that every Project instance pointing at the same bundle shares
   // one lock -- deliberately never pruned here. A Job's background poll_job() task (see Job.cpp)
@@ -334,6 +341,7 @@ void Project::force_file_names(const std::string& oldname) {
 fs::path Project::propertyFile() const { return (fs::path{m_filename} / fs::path{s_propertyFile}).string(); }
 
 bool Project::move(const std::filesystem::path& destination_filename, bool force, bool history) {
+  await_initial_job_status();
   if (auto stat = status(); stat == running || stat == waiting)
     return false;
   auto dest = fs::absolute(expand_path(destination_filename, fs::path{m_filename}.extension().string().substr(1)));
@@ -553,6 +561,7 @@ bool Project::run(int verbosity, bool force, bool wait, const std::string& optio
 
   using util::splitString;
 
+  await_initial_job_status(); // so that a job that has finished since the project was opened is not seen as busy
   if (auto stat = status(); stat == running || stat == waiting)
     return false;
 
@@ -625,6 +634,7 @@ void Project::clean(int keep_run_directories) {
 }
 
 void Project::kill(int verbosity) {
+  await_initial_job_status();
   if (status() == running or status() == waiting) {
     if (m_job == nullptr)
       m_job.reset(new util::Job(*this));
@@ -782,6 +792,7 @@ std::string sjef::Project::status_message(int verbosity) const {
 }
 
 void Project::wait(unsigned int maximum_microseconds) const {
+  await_initial_job_status();
   if (m_job == nullptr)
     m_job.reset(new util::Job(*this));
   unsigned int microseconds = 1;

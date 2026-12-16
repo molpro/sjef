@@ -8,6 +8,7 @@ using boost::alignment::aligned_alloc;
 #endif
 #endif
 #include <filesystem>
+#include <future>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -63,6 +64,14 @@ private:
   mutable Logger m_trace{std::cout, Logger::Levels::quiet};
   friend class util::Job;
   mutable std::unique_ptr<util::Job> m_job;
+  /// Checks, in the background, a job that was running or waiting when the project was opened. It
+  /// is declared last so that it is destroyed first, before anything it uses.
+  mutable std::future<void> m_initial_status_check;
+  /// Update the recorded status of a job that was running or waiting when the project was opened.
+  void check_initial_job_status();
+  /// Wait for the check of the initial job status, if one is in progress. Anything that acts on the job
+  /// or moves the project calls this first.
+  void await_initial_job_status() const;
 
 public:
   /*!

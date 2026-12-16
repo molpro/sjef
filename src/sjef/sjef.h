@@ -7,6 +7,7 @@
 using boost::alignment::aligned_alloc;
 #endif
 #endif
+#include <condition_variable>
 #include <filesystem>
 #include <future>
 #include <iostream>
@@ -64,13 +65,18 @@ private:
   mutable Logger m_trace{std::cout, Logger::Levels::quiet};
   friend class util::Job;
   mutable std::unique_ptr<util::Job> m_job;
-  /// Checks, in the background, a job that was running or waiting when the project was opened. It
-  /// is declared last so that it is destroyed first, before anything it uses.
+  /// Takes over, in the background, a job that was running or waiting when the project was opened: it
+  /// creates the Job that monitors it, trying again at intervals if the backend cannot be reached. It is
+  /// declared last so that it is destroyed first, before anything it uses.
   mutable std::future<void> m_initial_status_check;
-  /// Update the recorded status of a job that was running or waiting when the project was opened.
-  void check_initial_job_status(sjef::Backend backend);
-  /// Wait for the check of the initial job status, if one is in progress. Anything that acts on the job
-  /// or moves the project calls this first.
+  mutable std::mutex m_initial_check_mutex;
+  mutable std::condition_variable m_initial_check_cv;
+  mutable bool m_initial_check_cancelled = false; ///< guarded by m_initial_check_mutex
+  /// Run by m_initial_status_check: create m_job for a job that was running or waiting when the project
+  /// was opened, so that its status is polled and its results fetched as for a job started in this session.
+  void monitor_job_found_at_open(sjef::Backend backend);
+  /// Stop, and wait for, the background creation of the Job that monitors a job found at open, if it is
+  /// still going on. Anything that acts on the job or moves the project calls this first.
   void await_initial_job_status() const;
 
 public:

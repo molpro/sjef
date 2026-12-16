@@ -1057,6 +1057,61 @@ TEST_F(test_sjef, open_survives_backend_refresh) {
 #endif
 }
 
+// A project opened while its remote cannot be reached is monitored once the remote can be reached, and a remote that
+// then becomes unreachable does not make a job that is still running look finished.
+TEST_F(test_sjef, open_monitors_job_when_remote_becomes_reachable) {
+#ifndef WIN32
+  auto suffix = this->suffix();
+  ASSERT_TRUE(fs::is_directory(sjef::expand_path((m_dot_sjef / suffix).string())));
+  const auto cache = testfile(fs::current_path() / "test-remote-cache");
+  if (not fs::create_directories(cache))
+    throw std::runtime_error("cannot create " + cache.string());
+  std::ofstream(sjef::expand_path((m_dot_sjef / suffix).string() + "/backends.xml"))
+      << "<?xml version=\"1.0\"?>\n<backends>\n <backend name=\"local\" run_command=\"true\"/>"
+      << "<backend name=\"test-remote\" run_command=\"true\" host=\"127.0.0.1\" cache=\"" << cache.string()
+      << "\"/>\n</backends>";
+  // an ssh that fails while the file 'down' exists, and otherwise runs the real one, noting each use in 'log'
+  const auto real_ssh = sjef::util::Shell()("command -v ssh");
+  const auto bin = testfile("flaky-ssh-bin");
+  const auto down = testfile("flaky-ssh-down");
+  const auto log = testfile("flaky-ssh-log");
+  fs::create_directories(bin);
+  std::ofstream(bin / "ssh") << "#!/bin/sh\nif [ -e '" << down.string() << "' ]; then exit 255; fi\necho used >> '" << log.string()
+                             << "'\nexec " << real_ssh << " \"$@\"\n";
+  fs::permissions(bin / "ssh", fs::perms::owner_all);
+  const auto name = testfile(std::string{"flaky."} + suffix);
+  {
+    sjef::Project p(name);
+    p.property_set("backend", "test-remote");
+    p.property_set("jobnumber", std::to_string(::getpid())); // a process that is certainly alive
+    p.property_set("_status", std::to_string(static_cast<int>(sjef::running)));
+  }
+  const std::string old_path = std::getenv("PATH");
+  setenv("PATH", (bin.string() + ":" + old_path).c_str(), 1);
+  setenv("SJEF_BACKEND_RETRY_SECONDS", "1", 1);
+  std::ofstream{down};
+  {
+    sjef::Project reopened(name);
+    std::this_thread::sleep_for(std::chrono::seconds(2));
+    EXPECT_FALSE(fs::exists(log)) << "the remote was used while it was down";
+    EXPECT_EQ(reopened.status(), sjef::running);
+    fs::remove(down); // the VPN comes up
+    for (int i = 0; i < 150 && !fs::exists(log); ++i)
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT_TRUE(fs::exists(log)) << "the project was not monitored once the remote could be reached";
+    std::this_thread::sleep_for(std::chrono::seconds(2));
+    EXPECT_EQ(reopened.status(), sjef::running) << "Found status: " << reopened.status_message();
+    // the connection drops: the running job must not be taken for one that has finished
+    std::ofstream{down};
+    sjef::util::Shell()("pkill -P " + std::to_string(::getpid()) + " ssh || true");
+    std::this_thread::sleep_for(std::chrono::seconds(8));
+    EXPECT_EQ(reopened.status(), sjef::running) << "Found status: " << reopened.status_message();
+  }
+  unsetenv("SJEF_BACKEND_RETRY_SECONDS");
+  setenv("PATH", old_path.c_str(), 1);
+#endif
+}
+
 // A job that has gone since the project was closed is found out in the background after it is opened.
 TEST_F(test_sjef, open_finds_job_that_has_gone) {
 #ifndef WIN32

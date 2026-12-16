@@ -55,7 +55,14 @@ public:
   std::string run(const std::string& command, int verbosity = 0, bool wait = true);
   int job_number() const { return m_job_number;}
   void kill(int verbosity = 0);
+  /*!
+   * @brief Ask the backend for the status of the job
+   * @return running, waiting, or unknown if the job was not found. If the backend could not be asked at all,
+   * (eg a remote that cannot be reached), the result is also unknown, but status_query_failed() is true:
+   * that says nothing about the job.
+   */
   status get_status(int verbosity = 0);
+  bool status_query_failed() const { return m_status_query_failed; }
 
 protected:
   const Project& m_project;
@@ -87,6 +94,7 @@ protected:
   //! waiting. Used to distinguish a trustworthy "it was running and has now disappeared, so it must
   //! have finished" inference from a mere guess made before the job was ever confirmed to exist.
   bool m_seen_running = false;
+  std::atomic<bool> m_status_query_failed = false; //!< whether the last get_status() could not ask the backend
   //! Counts consecutive poll cycles where the job has never been seen running and its status is
   //! unknown -- e.g. because it failed and exited before any status check could catch it. Bounds how
   //! long poll_job() will wait for confirmation before concluding the job must be finished, so that a

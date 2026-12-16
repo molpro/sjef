@@ -377,6 +377,7 @@ status Job::get_status(int verbosity) {
     return unknown;
   std::string status_string;
   sjef::status result = unknown;
+  m_status_query_failed = false;
   try {
     status_string = (*m_backend_command_server)(m_backend.status_command + " " + std::to_string(m_job_number), true,
                                                 ".", verbosity);
@@ -397,6 +398,10 @@ status Job::get_status(int verbosity) {
       }
     }
   } catch (...) {
+    // For a local backend a failing command (eg ps for a process that has gone) throws, which is how the job is
+    // found to have gone. A command on a remote is run in a session that stays open, so only a failure of the
+    // session itself throws, and that says nothing about the job.
+    m_status_query_failed = !localhost();
   }
   //  std::cout << "running pattern: " << m_backend.status_running << std::endl;
   //  std::cout << Command()("ps -p "+std::to_string(m_job_number)) << std::endl;
@@ -467,7 +472,11 @@ void Job::poll_job(int verbosity) {
       status = m_killed ? killed : get_status(verbosity);
       if (status == running or status == waiting)
         m_seen_running = true;
-      if (status == unknown) {
+      if (status == unknown and !m_killed and m_status_query_failed) {
+        // The backend could not be asked (eg the VPN to a remote has dropped), which says nothing about the job:
+        // keep what is recorded rather than conclude that the job has gone.
+        status = m_project.status();
+      } else if (status == unknown) {
         if (m_initial_status == killed) {
           status = killed;
         } else if (m_seen_running or m_initial_status == completed) {

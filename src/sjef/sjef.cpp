@@ -213,13 +213,17 @@ Project::Project(const std::filesystem::path& filename, bool construct, const st
     // does not wait for it, and shows the recorded status until it completes.
     if (const auto initial_status = static_cast<sjef::status>(std::stoi("0" + property_get("_status")));
         initial_status == running or initial_status == waiting)
-      m_initial_status_check = std::async(std::launch::async, [this]() { check_initial_job_status(); });
+      // The backend is copied here, before the thread starts: iMolpro, for one, reloads the project's
+      // backends straight after opening it, which would otherwise leave the job reading freed memory.
+      m_initial_status_check = std::async(std::launch::async, [this, backend = m_backends.at(property_get("backend"))]() {
+        check_initial_job_status(backend);
+      });
   }
 }
 
-void Project::check_initial_job_status() {
+void Project::check_initial_job_status(sjef::Backend backend) {
   try {
-    const auto new_status = util::Job(*this).get_status();
+    const auto new_status = util::Job(*this, std::move(backend)).get_status();
     if (new_status == unknown) {
       property_set("_status", std::to_string(static_cast<int>(completed)));
       // The job has gone, but that does not mean it finished: if it left no output (eg it was

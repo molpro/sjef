@@ -13,14 +13,17 @@ static std::map<std::string, std::unique_ptr<sjef::Project>> projects;
 struct sjef::pugi_xml_document : public pugi::xml_document {};
 
 #include <cstdlib>
-#include <cxxabi.h>
 #include <typeinfo>
+#if __has_include(<cxxabi.h>)
+#include <cxxabi.h>
+#define SJEF_HAVE_CXXABI
+#endif
 
 namespace {
 //! Demangle a C++ type name when the platform provides the utility, and fall
 //! back to the raw name otherwise (e.g. MSVC without abi::__cxa_demangle).
 std::string demangle(const char* name) {
-#if defined(__GNUG__) || defined(__clang__)
+#ifdef SJEF_HAVE_CXXABI
   int status = 0;
   std::unique_ptr<char, void (*)(void*)> res{abi::__cxa_demangle(name, nullptr, nullptr, &status), std::free};
   return (status == 0) ? res.get() : name;

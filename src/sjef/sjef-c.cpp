@@ -33,7 +33,6 @@ std::string demangle(const char* name) {
 }
 } // namespace
 
-// 2026-12-31 Joy Ziteng https://github.com/molpro/sjef
 // "more information in case of error": https://github.com/molpro/sjef/issues/268
 // The old helper printed only «Exception: <what>», so a C user of the library
 // could not tell which entry point failed or what kind of exception escaped.
